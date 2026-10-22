@@ -38,8 +38,14 @@ MetalNetworkBuilder::~MetalNetworkBuilder(void){}
 
 std::string MetalNetworkBuilder::init(int gpu_id)
 {
+#if TARGET_OS_IPHONE
+    // iOS has a single GPU and no MTLCopyAllDevices() before iOS 18.
+    id<MTLDevice> defaultDevice = MTLCreateSystemDefaultDevice();
+    NSArray<id<MTLDevice>> * devices = defaultDevice ? @[defaultDevice] : @[];
+#else
     // All metal devices.
     NSArray<id<MTLDevice>> * devices = MTLCopyAllDevices();
+#endif
 
     if ((NSUInteger)gpu_id >= [devices count]) {
         // No GPU device matching ID.
