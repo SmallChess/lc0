@@ -573,6 +573,86 @@ std::vector<std::string> Search::GetVerboseStats(const Node* node) const {
   return infos;
 }
 
+std::string Search::GetTreeSnapshotJson() const {
+  if (!root_node_) return {};
+  const uint32_t root_n = root_node_->GetN();
+  if (root_n == 0) return {};
+
+  const uint32_t min_visits = std::max<uint32_t>(1, (root_n + 99) / 100);
+  const bool root_is_black = played_history_.IsBlackToMove();
+  constexpr int kMaxDepth = 4;
+  constexpr size_t kMaxChildren = 6;
+  constexpr int kMaxNodes = 48;
+  int emitted_nodes = 0;
+
+  auto safe_float = [](float v) { return std::isfinite(v) ? v : 0.0f; };
+
+  std::ostringstream oss;
+  oss << std::fixed << std::setprecision(4);
+
+  auto write_node = [&](auto& self, const Node* node,
+                        const std::string& move_str, float policy,
+                        int depth) -> void {
+    ++emitted_nodes;
+    const bool side_to_move_is_black = root_is_black ^ ((depth & 1) != 0);
+    // node->GetWL() is from the player who moved into `node` (!side_to_move).
+    const float white_wl =
+        safe_float(side_to_move_is_black ? node->GetWL() : -node->GetWL());
+    const float draw_prob = safe_float(node->GetD());
+
+    oss << "{";
+    if (!move_str.empty()) {
+      oss << "\"m\":\"" << move_str << "\",";
+    }
+    oss << "\"n\":" << node->GetN();
+    if (!move_str.empty()) {
+      oss << ",\"p\":" << safe_float(policy);
+    }
+    oss << ",\"w\":" << white_wl << ",\"d\":" << draw_prob;
+
+    if (depth < kMaxDepth && emitted_nodes < kMaxNodes && node->HasChildren()) {
+      struct ChildEntry {
+        const Node* node;
+        std::string move;
+        uint32_t visits;
+        float policy;
+      };
+      std::vector<ChildEntry> children;
+      for (const auto& edge : node->Edges()) {
+        if (!edge.HasNode()) continue;
+        const uint32_t n = edge.GetN();
+        if (n < min_visits) continue;
+        children.push_back(
+            {edge.node(),
+             edge.GetMove(side_to_move_is_black).ToString(false), n,
+             edge.GetP()});
+      }
+      std::sort(children.begin(), children.end(),
+                [](const ChildEntry& a, const ChildEntry& b) {
+                  if (a.visits != b.visits) return a.visits > b.visits;
+                  return a.policy > b.policy;
+                });
+      if (children.size() > kMaxChildren) children.resize(kMaxChildren);
+      if (!children.empty()) {
+        oss << ",\"c\":[";
+        bool first = true;
+        for (const auto& child : children) {
+          if (emitted_nodes >= kMaxNodes) break;
+          if (!first) oss << ",";
+          first = false;
+          self(self, child.node, child.move, child.policy, depth + 1);
+        }
+        oss << "]";
+      }
+    }
+    oss << "}";
+  };
+
+  oss << "tree ";
+  write_node(write_node, root_node_, "", 1.0f, 0);
+  return oss.str();
+}
+
 void Search::SendMovesStats() const REQUIRES(counters_mutex_) {
   auto move_stats = GetVerboseStats(root_node_);
 
@@ -584,6 +664,12 @@ void Search::SendMovesStats() const REQUIRES(counters_mutex_) {
                      info.comment = line;
                      return info;
                    });
+    std::string tree_json = GetTreeSnapshotJson();
+    if (!tree_json.empty()) {
+      ThinkingInfo info;
+      info.comment = std::move(tree_json);
+      infos.push_back(std::move(info));
+    }
     uci_responder_->OutputThinkingInfo(&infos);
   } else {
     LOGFILE << "=== Move stats:";

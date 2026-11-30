@@ -128,6 +128,10 @@ class Search {
   // Node can only be root or ponder (depth 1).
   std::vector<std::string> GetVerboseStats(const Node* node) const;
 
+  // Returns a compact JSON snapshot of the live search tree rooted at
+  // root_node_ (prefixed with "tree "), or empty if root has no visits yet.
+  std::string GetTreeSnapshotJson() const;
+
   // Returns the draw score at the root of the search. At odd depth pass true to
   // the value of @is_odd_depth to change the sign of the draw score.
   // Depth of a root node is 0 (even number).
